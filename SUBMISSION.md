@@ -2,7 +2,7 @@
 **Candidate Name:** Kambala Indu  
 **Institution & Roll Identifier:** Vellore Institute of Technology | 23BCE7447  
 **GitHub Repository Link:** https://github.com/indu-kambala/yubi-challenge-Kambala-Indu  
-**Target Commit Hash:** [Frozen HEAD on `main` at submission]
+**Target Commit Hash:** 408a93537d9e147558b08b24c125e4d5c115d039
 
 ## 1. Problem Definition
 Automated market makers earn spread from two-way flow while defending against **adverse selection** from informed traders, price jumps, and spoofed order books. The goal is a deterministic agent ("GlassBox Market Maker") that quotes profitably under normal flow, adapts to toxic regimes without seeing hidden simulator state, enforces hard risk invariants, and explains every quote from live math.
@@ -43,7 +43,7 @@ Evaluated on **100 unseen seeds (`20000–20099`)**, 2,000 ticks/episode, Python
 - **Latency/Throughput (`Normal`):** `p50=18.6 us`, `p99=76.2 us`, `23,396 ticks/s` (vs. `~7–8 us` in Phase 3 due to eager `7.53 us` explanation formatting, `1.57 us` validation, and frozen-dataclass allocations).
 
 ## 7. Trade-Offs & Scalability Limits
-- **Trade-Off:** Pausing in Harsh (`4.0` fills/ep) sacrifices calm rebates to avoid `-83.59` Baseline pick-off losses. Pure Python scalar math favors reproducibility over C speed.
+- **Trade-Off:** Pausing in Harsh (`4.0` fills/ep) gives up trading opportunities to avoid `-83.59` Baseline pick-off losses. Pure Python scalar math favors reproducibility over C speed.
 - **10× Scale Bottlenecks:** Eager per-tick f-string formatting (`7.53 us`), frozen-dataclass allocations, and $O(N)$ `StepTrace` retention. **Fix:** Lazy explanation formatting, `__slots__` structs, ring-buffer traces, and Cython/Rust EWMA+risk kernel.
 
 ## 8. AI Assistance Audit Log (Mandatory)
