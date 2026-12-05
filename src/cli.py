@@ -32,7 +32,7 @@ def _run_suite(regime_name: str, seeds: list[int]) -> None:
 
 
 def main() -> None:
-    seeds = list(range(12000, 12030))
+    seeds = list(range(20000, 20030))
     _run_suite("calm", seeds)
     _run_suite("normal", seeds)
     _run_suite("harsh", seeds)

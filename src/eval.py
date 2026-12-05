@@ -63,7 +63,7 @@ def _print_row(
 
 
 def main() -> None:
-    seeds = list(range(12000, 12100))  # 100 unseen seeds after final Phase 7 kill-switch update
+    seeds = list(range(20000, 20100))  # 100 completely unseen evaluation seeds
 
     variants: list[tuple[str, Callable[[], MarketAgent]]] = [
         ("BaselineFixedSpread", BaselineFixedSpreadAgent),
@@ -76,7 +76,7 @@ def main() -> None:
     ]
 
     print(
-        "GlassBox Phase 7 Out-of-Sample Evaluation | seeds=12000..12099 (N=100, 2000 ticks/ep)\n"
+        "GlassBox Final Out-of-Sample Evaluation | seeds=20000..20099 (N=100, 2000 ticks/ep)\n"
         "Sharpe(ep) = mean(dPnL_t) / stdev(dPnL_t) per episode, unannualized.\n"
         "Note: In harsh (vol=0.0015), GlassBox extreme-vol halt stops passive quoting once public vol >= 0.0011.",
         flush=True,

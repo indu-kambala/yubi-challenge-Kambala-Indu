@@ -1,15 +1,15 @@
 **Submission Header:** Problem 3 – Adversarial Market-Making Agent  
 **Candidate Name:** Kambala Indu  
-**Institution & Roll Identifier:** [College Name | Roll Number]  
-**GitHub Repository Link:** [GitHub Repository URL]  
-**Target Commit Hash:** [Target Commit SHA]
+**Institution & Roll Identifier:** Vellore Institute of Technology | 23BCE7447  
+**GitHub Repository Link:** https://github.com/indu-kambala/yubi-challenge-Kambala-Indu  
+**Target Commit Hash:** [Frozen HEAD on `main` at submission]
 
 ## 1. Problem Definition
 Automated market makers earn spread from two-way flow while defending against **adverse selection** from informed traders, price jumps, and spoofed order books. The goal is a deterministic agent ("GlassBox Market Maker") that quotes profitably under normal flow, adapts to toxic regimes without seeing hidden simulator state, enforces hard risk invariants, and explains every quote from live math.
 
 ## 2. Solution Approach with Use Case
 User workflow:
-1. Run `make run` (or `docker run --rm glassbox-mm`) to run 30 automated tests and a 30-seed multi-regime comparison.
+1. Run `make run` (or `docker run --rm glassbox-mm`) to execute 30 automated tests and a 30-seed multi-regime comparison.
 2. Run `make dashboard` (`http://127.0.0.1:8080`) to replay synchronized GlassBox vs. Baseline sessions, click any tick to inspect exact quote arithmetic, and inject adversarial attacks (`JUMP`, `MOMENTUM`, `SPOOF`).
 3. Swap `SimulatorAdapter` (`src/adapter.py`) for any live/tournament feed without modifying agent logic.
 
@@ -30,21 +30,21 @@ Built in `src/dashboard/` (stdlib `ThreadingHTTPServer` + HTML5 Canvas, zero ext
 Enforced by `RiskManager` (`src/risk.py`) and `AccountingLedger` (`src/ledger.py`), verified by 30 `pytest` cases:
 - **Inventory Cap:** `bid_size <= max_inv - q`, `ask_size <= max_inv + q` guarantees $|q| \le 8.0$ even on 100% fills.
 - **Reduce-Only Kill Switch:** Latches at `loss >= 40` or `drawdown >= 40`, allowing only size-capped (`<= |q|`) unwinds that never increase or flip position.
-- **No Crossed Quotes & Accounting:** Enforces `bid < ask`, deduplicates `fill_id`, reconciles `cash + q * mark == equity` after every fill (decomposition error `<= 5.2e-12`).
+- **No Crossed Quotes & Accounting:** Enforces `bid < ask`, deduplicates `fill_id`, reconciles `cash + q * mark == equity` after every fill (decomposition error `<= 1.2e-11`).
 - **Bad Data Shield:** Rejects `NaN`/`Inf`/non-positive prices, crossed books, out-of-order sequences, and stale gaps (`dt > 5s`).
 
 ## 6. Empirical Benchmarks & Performance Metrics
-Evaluated on **100 unseen seeds (`12000–12099`)**, 2,000 ticks/episode, Python 3.11/3.12 (`Sharpe(ep) = mean(dPnL)/stdev(dPnL)`, unannualized):
+Evaluated on **100 unseen seeds (`20000–20099`)**, 2,000 ticks/episode, Python 3.11/3.12 (`Sharpe(ep) = mean(dPnL)/stdev(dPnL)`, unannualized):
 
-- **Calm (`vol=0.0004, inf=0.08`):** Baseline `+31.60 ± 30.57` (`CI ±5.99`, `MaxDD=31.14`, `neg=11/100`) vs. GlassBox **`+21.36 ± 2.25`** (`CI ±0.44`, `Sharpe=+0.1954`, `MaxDD=1.11`, `neg=0/100`).
-- **Normal (`vol=0.0008, inf=0.15`):** Baseline `-22.66 ± 108.21` (`CI ±21.21`, `MaxDD=117.57`, `neg=50/100`) vs. GlassBox **`+7.69 ± 4.97`** (`CI ±0.97`, `Sharpe=+0.0428`, `MaxDD=3.89`, `neg=8/100`, paired `vsBase +30.35 ± 21.16`).
-- **Harsh (`vol=0.0015, inf=0.22`):** Baseline `-77.55 ± 219.72` (`CI ±43.06`, `MaxDD=268.57`, `neg=65/100`) vs. GlassBox **`-0.25 ± 0.73`** (`CI ±0.14`, `Sharpe=-0.0035`, `MaxDD=0.80`, `fills=3.8`, `neg=52/100`, halts passive risk above `0.0011` vol).
-- **Ablations (`12000–12099`):** In Normal, disabling toxicity drops PnL `+7.69 → +5.00` (`MaxDD 3.89 → 9.85`); disabling vol scaling drops PnL to `+3.95`; disabling skew raises `MaxDD` to `6.86`. In Harsh, disabling extreme-vol halt drops PnL `-0.25 → -11.80` (`MaxDD 0.80 → 16.24`).
-- **Latency/Throughput (`Normal`):** `p50=29.4 us`, `p99=196.2 us`, `14,435 ticks/s` (mean `26.4 us` decision-only vs. `~7–8 us` in Phase 3 due to eager `7.53 us` explanation formatting, `1.57 us` input validation, and frozen-dataclass allocations).
+- **Calm (`vol=0.0004, inf=0.08`):** Baseline `+20.26 ± 38.10` (`CI ±7.47`, `MaxDD=37.44`, `neg=28/100`) vs. GlassBox **`+20.93 ± 2.21`** (`CI ±0.43`, `Sharpe=+0.1908`, `MaxDD=1.15`, `neg=0/100`).
+- **Normal (`vol=0.0008, inf=0.15`):** Baseline `-12.54 ± 96.69` (`CI ±18.95`, `MaxDD=110.20`, `neg=51/100`) vs. GlassBox **`+7.22 ± 4.36`** (`CI ±0.85`, `Sharpe=+0.0376`, `MaxDD=4.13`, `neg=3/100`, paired `vsBase +19.76 ± 18.85`).
+- **Harsh (`vol=0.0015, inf=0.22`):** Baseline `-83.59 ± 246.79` (`CI ±48.37`, `MaxDD=282.01`, `neg=63/100`) vs. GlassBox **`-0.25 ± 0.96`** (`CI ±0.19`, `Sharpe=-0.0008`, `MaxDD=0.81`, `fills=4.0`, `neg=50/100`, halts passive risk above `0.0011` vol).
+- **Ablations (`20000–20099`):** In Normal, disabling toxicity drops PnL `+7.22 → +3.53` (`MaxDD 4.13 → 10.24`); disabling vol scaling drops PnL to `+3.54`; disabling skew raises `MaxDD` to `7.41`. In Harsh, disabling extreme-vol halt drops PnL `-0.25 → -11.44` (`MaxDD 0.81 → 16.15`).
+- **Latency/Throughput (`Normal`):** `p50=18.6 us`, `p99=76.2 us`, `23,396 ticks/s` (vs. `~7–8 us` in Phase 3 due to eager `7.53 us` explanation formatting, `1.57 us` validation, and frozen-dataclass allocations).
 
 ## 7. Trade-Offs & Scalability Limits
-- **Trade-Off:** Pausing in Harsh (`3.8` fills/ep) sacrifices calm rebates to avoid `-77.55` Baseline pick-off losses. Pure Python scalar math favors reproducibility over C speed.
-- **10× Scale Bottlenecks:** Eager per-tick f-string formatting (`7.53 us`), frozen-dataclass allocations, and $O(N)$ `StepTrace` retention. **Fix:** Lazy explanation string formatting, `__slots__` structs, ring-buffer traces, and Cython/Rust EWMA+risk kernel.
+- **Trade-Off:** Pausing in Harsh (`4.0` fills/ep) sacrifices calm rebates to avoid `-83.59` Baseline pick-off losses. Pure Python scalar math favors reproducibility over C speed.
+- **10× Scale Bottlenecks:** Eager per-tick f-string formatting (`7.53 us`), frozen-dataclass allocations, and $O(N)$ `StepTrace` retention. **Fix:** Lazy explanation formatting, `__slots__` structs, ring-buffer traces, and Cython/Rust EWMA+risk kernel.
 
 ## 8. AI Assistance Audit Log (Mandatory)
 - **Tools:** Antigravity coding assistant (scaffolding, simulator, risk/explainability modules, dashboard, tests).
