@@ -3,7 +3,9 @@
 from src.agents import BaselineFixedSpreadAgent, GlassBoxAgent, NeverQuoteAgent
 from src.agents.glassbox import GlassBoxConfig
 from src.engine import compute_episode_sharpe, run_simulator_episode
+from src.explain import reconstruct_quote_from_explanation
 from src.ledger import AccountingLedger
+from src.risk import RiskConfig
 from src.simulator import SimConfig
 from src.types import FillEvent, MarketSnapshot
 
@@ -44,19 +46,12 @@ def test_both_agents_determinism_and_reconciliation_on_same_seed() -> None:
 
 def test_glassbox_inventory_skew_direction() -> None:
     agent = GlassBoxAgent(GlassBoxConfig(use_robust_fv=False))
-    snap = MarketSnapshot(
-        seq=1,
-        timestamp=1.0,
-        best_bid=99.95,
-        best_ask=100.05,
-        mid_price=100.0,
-        last_trade_price=100.0,
-        last_trade_size=1.0,
-        last_trade_side="BUY",
-    )
-    q_flat = agent.on_snapshot(snap, [], inventory=0.0, pnl=0.0)
-    q_long = agent.on_snapshot(snap, [], inventory=10.0, pnl=0.0)
-    q_short = agent.on_snapshot(snap, [], inventory=-10.0, pnl=0.0)
+    s1 = MarketSnapshot(1, 1.0, 99.95, 100.05, 100.0, 100.0, 1.0, "BUY")
+    s2 = MarketSnapshot(2, 2.0, 99.95, 100.05, 100.0, 100.0, 1.0, "BUY")
+    s3 = MarketSnapshot(3, 3.0, 99.95, 100.05, 100.0, 100.0, 1.0, "BUY")
+    q_flat = agent.on_snapshot(s1, [], inventory=0.0, pnl=0.0)
+    q_long = agent.on_snapshot(s2, [], inventory=4.0, pnl=0.0)
+    q_short = agent.on_snapshot(s3, [], inventory=-4.0, pnl=0.0)
 
     assert q_long.bid_price is not None and q_flat.bid_price is not None and q_short.bid_price is not None
     assert q_long.ask_price is not None and q_flat.ask_price is not None and q_short.ask_price is not None
@@ -130,3 +125,20 @@ def test_pnl_decomposition_sums_exactly_to_total_pnl() -> None:
         assert abs(d.sum_of_parts - res.metrics.final_pnl) < 1e-6
         assert d.spread_earned >= 0.0
         assert d.adverse_selection_loss <= 0.0
+
+
+def test_every_explanation_reproduces_actual_bid_and_ask() -> None:
+    cfg = SimConfig(n_steps=500, jump_prob=0.01, burst_prob=0.02, spoof_prob=0.02)
+    agent = GlassBoxAgent(
+        risk_config=RiskConfig(max_inventory=4.0, vol_reduce_threshold=0.0010, vol_halt_threshold=0.0013)
+    )
+    res = run_simulator_episode(agent, seed=1234, sim_config=cfg)
+    assert len(res.traces) == 500
+
+    for tr in res.traces:
+        exp = tr.explanation
+        assert exp is not None
+        assert exp.reason != ""
+        rec_bid, rec_ask = reconstruct_quote_from_explanation(exp, tick_size=agent.config.tick_size)
+        assert rec_bid == tr.quote.bid_price
+        assert rec_ask == tr.quote.ask_price

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from src.adapter import MarketAdapter
 from src.agents.base import MarketAgent
+from src.explain import QuoteExplanation
 from src.ledger import AccountingLedger
 from src.simulator import AdversarialMarketSimulator, SimulatorAdapter, SimulatorStepRecord
 from src.types import FillEvent, MarketSnapshot, QuoteAction
@@ -55,6 +56,7 @@ class StepTrace:
     latency_ns: int
     true_value: float | None = None
     regime: str | None = None
+    explanation: QuoteExplanation | None = None
 
 
 @dataclass(frozen=True)
@@ -264,6 +266,7 @@ def run_episode(
                 latency_ns=lat_ns,
                 true_value=audit_tv,
                 regime=audit_regime,
+                explanation=getattr(agent, "last_explanation", None),
             )
         )
 

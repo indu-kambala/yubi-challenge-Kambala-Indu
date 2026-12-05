@@ -6,8 +6,11 @@ import statistics
 from dataclasses import replace
 
 from src.agents import BaselineFixedSpreadAgent, GlassBoxAgent, NeverQuoteAgent
+from src.agents.glassbox import GlassBoxConfig
 from src.engine import EpisodeMetrics, run_simulator_episode
-from src.simulator import SimConfig
+from src.risk import RiskConfig
+from src.simulator import SimConfig, round_to_tick
+from src.types import FillEvent, MarketSnapshot, QuoteAction
 
 REGIMES: dict[str, SimConfig] = {
     "calm": SimConfig(
@@ -76,28 +79,72 @@ def print_decomp_report(
     )
 
 
-def main() -> None:
-    unseen_seeds = list(range(5000, 5100))  # 100 completely unseen evaluation seeds
+class OldGlassBoxAgent(GlassBoxAgent):
+    """Exact pre-fix Phase 3 GlassBox (symmetric toxicity + fv_alpha=0.60, mult=0.70)."""
 
-    print("=== FINAL EVALUATION ON UNSEEN SEEDS 5000-5099 (Calm / Normal / Harsh) ===")
+    name = "GlassBox (Before)"
+
+    def __init__(self) -> None:
+        super().__init__(
+            GlassBoxConfig(
+                fv_alpha=0.60,
+                fv_clip_sigma=2.0,
+                vol_spread_mult=0.70,
+                gamma=0.35,
+                tox_spread_max=0.15,
+            )
+        )
+
+    def on_snapshot(
+        self,
+        snapshot: MarketSnapshot,
+        fills: list[FillEvent],
+        inventory: float,
+        pnl: float,
+    ) -> QuoteAction:
+        cfg = self.config
+        obs_price = self._extract_public_price(snapshot) or self._fair_value
+        if obs_price is None:
+            return QuoteAction(None, None, 0.0, 0.0, "no_valid_public_price")
+        sigma_ret, _ = self._update_volatility(obs_price)
+        prelim_fv = self._fair_value if self._fair_value is not None else obs_price
+        fair_value = self._update_fair_value(obs_price, sigma_ret * prelim_fv)
+        sigma_dollar = sigma_ret * fair_value
+        vol_h = max(cfg.min_half_spread, cfg.vol_spread_mult * sigma_dollar)
+        eff_sigma = max(sigma_dollar, cfg.skew_vol_floor)
+        inv_skew = max(-cfg.max_skew, min(cfg.max_skew, inventory * cfg.gamma * (eff_sigma ** 2) * cfg.horizon_tau))
+        res = fair_value - inv_skew
+        tox = self._update_toxicity(fills, obs_price, sigma_dollar)
+        half = vol_h + cfg.tox_spread_max * tox
+        bid = round_to_tick(res - half, cfg.tick_size)
+        ask = round_to_tick(res + half, cfg.tick_size)
+        if bid >= ask:
+            ask = round_to_tick(bid + cfg.tick_size, cfg.tick_size)
+        sz = round(max(cfg.min_size, cfg.base_size * max(0.0, 1.0 - cfg.tox_size_shrink * tox)), 4)
+        return QuoteAction(bid, ask, sz, sz, "old_symmetric")
+
+
+def main() -> None:
+    unseen_seeds = list(range(9000, 9100))  # 100 completely unseen evaluation seeds
+
+    print("=== FINAL EVALUATION ON UNSEEN SEEDS 9000-9099 (Calm / Normal / Harsh) ===")
     for rname in ("calm", "normal", "harsh"):
         cfg = REGIMES[rname]
         b_m = run_batch(BaselineFixedSpreadAgent, unseen_seeds, cfg)
+        old_m = run_batch(OldGlassBoxAgent, unseen_seeds, cfg)
+        no_halt_m = run_batch(
+            lambda: GlassBoxAgent(risk_config=RiskConfig(use_extreme_vol_halt=False)),
+            unseen_seeds,
+            cfg,
+        )
         g_m = run_batch(GlassBoxAgent, unseen_seeds, cfg)
         nq_m = run_batch(NeverQuoteAgent, unseen_seeds, cfg)
         print(f"\n-- Regime: {rname} (vol={cfg.volatility}, informed={cfg.informed_share}, jump_prob={cfg.jump_prob}) --")
         print_decomp_report("BaselineFixedSpread", b_m)
-        print_decomp_report("GlassBox (After)   ", g_m, baseline=b_m)
+        print_decomp_report("GlassBox (Before)  ", old_m, baseline=b_m)
+        print_decomp_report("GlassBox (NoVolHalt)", no_halt_m, baseline=b_m)
+        print_decomp_report("GlassBox (Ph4+5)   ", g_m, baseline=b_m)
         print_decomp_report("NeverQuote         ", nq_m, baseline=b_m)
-
-    print("\n=== VOLATILITY vs NOISE DISPERSION ($0.12) EXPERIMENT ON UNSEEN 5000-5099 ===")
-    for vol in (0.0004, 0.0008, 0.0012, 0.0015):
-        cfg = replace(REGIMES["harsh"], volatility=vol)
-        b_m = run_batch(BaselineFixedSpreadAgent, unseen_seeds, cfg)
-        g_m = run_batch(GlassBoxAgent, unseen_seeds, cfg)
-        print(f"-- volatility={vol:.4f} (~${vol*100:.2f}/tick vs $0.12 noise std) --")
-        print_decomp_report("  Baseline", b_m)
-        print_decomp_report("  GlassBox", g_m, baseline=b_m)
 
 
 if __name__ == "__main__":
