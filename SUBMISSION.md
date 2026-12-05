@@ -20,8 +20,8 @@ Built in `src/dashboard/` (stdlib `ThreadingHTTPServer` + HTML5 Canvas, zero ext
 
 ## 4. System Architecture & Technical Approach
 - **Adapter Boundary (`src/adapter.py`, `src/types.py`):** Exposes only public `MarketSnapshot` and `FillEvent`.
-- **Fair Value (`src/agents/glassbox.py`):** Huber-clipped EWMA ($\alpha=0.95$, clip $\pm 2.5\sigma_\$$) tracks diffusion while damping 1-tick spoof spikes.
-- **Volatility Spread:** EWMA return variance ($\lambda=0.08$) sets $h_{\text{vol}} = \max(0.05, 1.40\,\sigma_\$)$.
+- **Fair Value (`src/agents/glassbox.py`):** Huber-clipped EWMA ($\alpha=0.95$, clip $\pm 2.5\sigma_{usd}$) tracks diffusion while damping 1-tick spoof spikes.
+- **Volatility Spread:** EWMA return variance ($\lambda=0.08$) sets $h_{\text{vol}} = \max(0.05, 1.40\,\sigma_{usd})$.
 - **Avellaneda-Stoikov Skew:** Reservation price $r_t = \hat{S}_t - q_t \gamma \sigma_{\text{eff}}^2 \tau$ ($\gamma=0.70, \tau=2.0$, clamped $\pm 0.35$) mean-reverts inventory.
 - **Asymmetric Toxicity Defense:** Tracks 5-tick post-fill adverse markouts and fill streaks ($T_t \in [0,1]$), widening and shrinking **only the risk-increasing side** so toxic inventory unwinds fast.
 - **Primitives:** $O(1)$ scalar state in pure Python 3.11 stdlib yields microsecond latency with zero runtime dependencies.
