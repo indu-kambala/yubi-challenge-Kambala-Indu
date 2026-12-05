@@ -43,7 +43,10 @@ class SimulatorStepRecord:
 
     seq: int
     timestamp: float
+    true_value_prev: float
     true_value: float
+    non_jump_delta: float
+    jump_delta: float
     regime: RegimeType
     public_mid: float | None
     informed_fills: int
@@ -146,7 +149,8 @@ class AdversarialMarketSimulator:
         timestamp = self._seq * cfg.dt
 
         # 1. Evolve latent fair value (GBM + occasional jump + burst drift)
-        regime = self._advance_fair_value()
+        prev_true_value = self._true_value
+        regime, non_jump_delta, jump_delta = self._advance_fair_value()
 
         # 2. Match incoming order arrivals against the agent's current quotes
         fills, counts = self._simulate_orders(quote=quote, timestamp=timestamp)
@@ -158,7 +162,10 @@ class AdversarialMarketSimulator:
             SimulatorStepRecord(
                 seq=self._seq,
                 timestamp=timestamp,
+                true_value_prev=prev_true_value,
                 true_value=self._true_value,
+                non_jump_delta=non_jump_delta,
+                jump_delta=jump_delta,
                 regime=regime,
                 public_mid=next_snap.mid_price,
                 informed_fills=counts["INFORMED"],
@@ -181,17 +188,19 @@ class AdversarialMarketSimulator:
             return None, fills
         return next_snap, fills
 
-    def _advance_fair_value(self) -> RegimeType:
+    def _advance_fair_value(self) -> tuple[RegimeType, float, float]:
         cfg = self.config
         regime: RegimeType = "NORMAL"
+        prev_val = self._true_value
 
         # Diffusion step
         z = self._rng.gauss(0.0, 1.0)
-        log_ret = (cfg.drift - 0.5 * cfg.volatility ** 2) * cfg.dt + cfg.volatility * math.sqrt(cfg.dt) * z
+        diff_ret = (cfg.drift - 0.5 * cfg.volatility ** 2) * cfg.dt + cfg.volatility * math.sqrt(cfg.dt) * z
 
         # Occasional price jump
+        jump_ret = 0.0
         if self._rng.random() < cfg.jump_prob:
-            log_ret += self._rng.gauss(0.0, cfg.jump_std)
+            jump_ret = self._rng.gauss(0.0, cfg.jump_std)
             regime = "JUMP"
 
         # Momentum burst activation or continuation
@@ -201,7 +210,7 @@ class AdversarialMarketSimulator:
 
         if self._burst_remaining > 0:
             # Directional drift accompanies momentum order flow
-            log_ret += self._burst_dir * cfg.volatility * 0.8
+            diff_ret += self._burst_dir * cfg.volatility * 0.8
             if regime == "NORMAL":
                 regime = "MOMENTUM_BURST"
 
@@ -213,8 +222,13 @@ class AdversarialMarketSimulator:
         if self._spoof_remaining > 0 and regime == "NORMAL":
             regime = "SPOOF_BURST"
 
-        self._true_value = max(cfg.tick_size, self._true_value * math.exp(log_ret))
-        return regime
+        pre_jump_val = max(cfg.tick_size, prev_val * math.exp(diff_ret))
+        new_val = max(cfg.tick_size, prev_val * math.exp(diff_ret + jump_ret))
+        non_jump_delta = pre_jump_val - prev_val
+        jump_delta = new_val - pre_jump_val
+
+        self._true_value = new_val
+        return regime, non_jump_delta, jump_delta
 
     def _sample_poisson(self, lam: float) -> int:
         if lam <= 0.0:

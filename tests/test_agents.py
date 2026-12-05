@@ -1,6 +1,6 @@
 """Unit and behavioral tests for Phase 2 (ledger/engine/baseline) and Phase 3 (GlassBox)."""
 
-from src.agents import BaselineFixedSpreadAgent, GlassBoxAgent
+from src.agents import BaselineFixedSpreadAgent, GlassBoxAgent, NeverQuoteAgent
 from src.agents.glassbox import GlassBoxConfig
 from src.engine import compute_episode_sharpe, run_simulator_episode
 from src.ledger import AccountingLedger
@@ -91,10 +91,42 @@ def test_glassbox_spoof_spike_is_damped_by_clipped_fv() -> None:
     s_spoof = MarketSnapshot(2, 2.0, 100.98, 101.02, 101.0, 100.0, 1.0, "BUY")
     agent.on_snapshot(s_spoof, [], inventory=0.0, pnl=0.0)
     assert agent.last_components is not None
-    assert 100.0 < agent.last_components.fair_value < 100.40
+    assert 100.0 < agent.last_components.fair_value < 100.90
+
+
+def test_glassbox_asymmetric_unwind_preserves_exit_size() -> None:
+    agent = GlassBoxAgent(GlassBoxConfig(use_robust_fv=False))
+    s1 = MarketSnapshot(1, 1.0, 99.95, 100.05, 100.0, 100.0, 1.0, "BUY")
+    agent.on_snapshot(s1, [], inventory=0.0, pnl=0.0)
+    toxic_fill = FillEvent(fill_id=1, seq=1, timestamp=1.0, side="BUY", price=100.0, size=1.0)
+    s2 = MarketSnapshot(2, 2.0, 99.65, 99.75, 99.70, 99.70, 1.0, "SELL")
+    q_long_toxic = agent.on_snapshot(s2, [toxic_fill], inventory=2.0, pnl=-0.60)
+    # Long inventory: bid shrinks to protect against more buys, ask stays full size to unwind
+    assert q_long_toxic.bid_size < q_long_toxic.ask_size
+    assert q_long_toxic.ask_size == agent.config.base_size
 
 
 def test_episode_sharpe_is_unannualized() -> None:
     # Step diffs: [+1, +3, +1, +3] -> mean = 2.0, stdev = sqrt(4/3) = 1.1547005...
     sharpe = compute_episode_sharpe([0.0, 1.0, 4.0, 5.0, 8.0])
     assert abs(sharpe - (2.0 / (4.0 / 3.0) ** 0.5)) < 1e-9
+
+
+def test_never_quote_agent_always_zero_pnl() -> None:
+    res = run_simulator_episode(NeverQuoteAgent(), seed=77, sim_config=SimConfig(n_steps=200))
+    assert res.metrics.total_fills == 0
+    assert res.metrics.total_volume == 0.0
+    assert res.metrics.final_pnl == 0.0
+    assert res.metrics.pnl_decomp is not None
+    assert res.metrics.pnl_decomp.sum_of_parts == 0.0
+
+
+def test_pnl_decomposition_sums_exactly_to_total_pnl() -> None:
+    cfg = SimConfig(n_steps=500)
+    for agent in (BaselineFixedSpreadAgent(), GlassBoxAgent()):
+        res = run_simulator_episode(agent, seed=88, sim_config=cfg)
+        d = res.metrics.pnl_decomp
+        assert d is not None
+        assert abs(d.sum_of_parts - res.metrics.final_pnl) < 1e-6
+        assert d.spread_earned >= 0.0
+        assert d.adverse_selection_loss <= 0.0

@@ -1,60 +1,40 @@
-"""CLI entrypoint comparing Baseline vs GlassBox across identical seeds."""
+"""CLI entrypoint comparing Baseline, GlassBox, and NeverQuote across unseen seeds."""
 
 from __future__ import annotations
 
 import statistics
 
-from src.agents import BaselineFixedSpreadAgent, GlassBoxAgent
+from src.agents import BaselineFixedSpreadAgent, GlassBoxAgent, NeverQuoteAgent
 from src.engine import EpisodeMetrics, run_simulator_episode
-from src.simulator import SimConfig
+from src.investigate import REGIMES, print_decomp_report
 
 
-def _summarize(name: str, results: list[EpisodeMetrics]) -> None:
-    pnls = [r.final_pnl for r in results]
-    sharpes = [r.episode_sharpe for r in results]
-    dds = [r.max_drawdown for r in results]
-    invs = [r.max_abs_inventory for r in results]
-    advs = [r.adverse_selection_cost for r in results]
-    p50s = [r.latency_p50_us for r in results]
-    p99s = [r.latency_p99_us for r in results]
-    tps = [r.throughput_ticks_per_sec for r in results]
+def _run_suite(regime_name: str, seeds: list[int]) -> None:
+    cfg = REGIMES[regime_name]
+    base_metrics: list[EpisodeMetrics] = []
+    gb_metrics: list[EpisodeMetrics] = []
+    nq_metrics: list[EpisodeMetrics] = []
 
-    mean_pnl = statistics.mean(pnls)
-    sd_pnl = statistics.stdev(pnls) if len(pnls) > 1 else 0.0
-    print(f"\n=== {name} ({len(results)} seeds, 2000 ticks/episode) ===")
-    print(f"PnL Mean +/- SD     : {mean_pnl:+.2f} +/- {sd_pnl:.2f} (min={min(pnls):+.2f}, max={max(pnls):+.2f})")
-    print(f"Episode Sharpe Mean : {statistics.mean(sharpes):+.4f}  [formula: mean(dPnL)/stdev(dPnL), unannualized]")
-    print(f"Max Drawdown Mean   : {statistics.mean(dds):.2f} (worst={max(dds):.2f})")
-    print(f"Max |Inventory| Mean: {statistics.mean(invs):.2f} (worst={max(invs):.2f})")
-    print(f"Adverse Sel. Cost   : {statistics.mean(advs):+.2f}")
-    print(f"Decision Latency    : p50={statistics.median(p50s):.2f} us | p99={max(p99s):.2f} us")
-    print(f"Throughput Mean     : {statistics.mean(tps):,.0f} ticks/sec")
+    for seed in seeds:
+        base_metrics.append(run_simulator_episode(BaselineFixedSpreadAgent(), seed=seed, sim_config=cfg).metrics)
+        gb_metrics.append(run_simulator_episode(GlassBoxAgent(), seed=seed, sim_config=cfg).metrics)
+        nq_metrics.append(run_simulator_episode(NeverQuoteAgent(), seed=seed, sim_config=cfg).metrics)
+
+    print(f"\n=== Regime: {regime_name} ({len(seeds)} unseen seeds {seeds[0]}..{seeds[-1]}, {cfg.n_steps} ticks) ===")
+    print_decomp_report("BaselineFixedSpread", base_metrics)
+    print_decomp_report("GlassBox           ", gb_metrics, baseline=base_metrics)
+    print_decomp_report("NeverQuote         ", nq_metrics, baseline=base_metrics)
+    print(
+        f"GlassBox Latency: p50={statistics.median(m.latency_p50_us for m in gb_metrics):.2f} us | "
+        f"p99={max(m.latency_p99_us for m in gb_metrics):.2f} us | "
+        f"throughput={statistics.mean(m.throughput_ticks_per_sec for m in gb_metrics):,.0f} ticks/sec"
+    )
 
 
 def main() -> None:
-    seeds = list(range(2000, 2030))  # 30 unseen evaluation seeds
-    sim_cfg = SimConfig(n_steps=2000)
-
-    baseline_metrics: list[EpisodeMetrics] = []
-    glassbox_metrics: list[EpisodeMetrics] = []
-
-    for seed in seeds:
-        base_res = run_simulator_episode(BaselineFixedSpreadAgent(), seed=seed, sim_config=sim_cfg)
-        gb_res = run_simulator_episode(GlassBoxAgent(), seed=seed, sim_config=sim_cfg)
-        baseline_metrics.append(base_res.metrics)
-        glassbox_metrics.append(gb_res.metrics)
-
-    _summarize("BaselineFixedSpread", baseline_metrics)
-    _summarize("GlassBox (Phase 3)", glassbox_metrics)
-
-    losses = [
-        (g.seed, g.final_pnl, b.final_pnl)
-        for g, b in zip(glassbox_metrics, baseline_metrics)
-        if g.final_pnl < 0.0 or g.final_pnl < b.final_pnl
-    ]
-    print(f"\nGlassBox negative or underperforming seeds ({len(losses)}/{len(seeds)}):")
-    for seed, gpnl, bpnl in losses[:8]:
-        print(f"  seed={seed}: GlassBox={gpnl:+.2f}, Baseline={bpnl:+.2f}")
+    seeds = list(range(5000, 5030))
+    _run_suite("normal", seeds)
+    _run_suite("harsh", seeds)
 
 
 if __name__ == "__main__":

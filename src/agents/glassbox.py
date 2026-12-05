@@ -19,17 +19,17 @@ class GlassBoxConfig:
     min_size: float = 0.25
 
     # Fair value estimator (Huber-clipped EWMA)
-    fv_alpha: float = 0.60
-    fv_clip_sigma: float = 2.0
+    fv_alpha: float = 0.95
+    fv_clip_sigma: float = 2.5
 
     # Realized volatility estimator (EWMA)
     vol_lambda: float = 0.08
     init_vol: float = 0.0015
     min_half_spread: float = 0.05
-    vol_spread_mult: float = 0.70
+    vol_spread_mult: float = 1.40
 
     # Avellaneda-Stoikov inventory skew: r = S_hat - q * gamma * sigma^2 * tau
-    gamma: float = 0.35
+    gamma: float = 0.70
     horizon_tau: float = 2.0
     skew_vol_floor: float = 0.12
     max_skew: float = 0.35
@@ -37,7 +37,7 @@ class GlassBoxConfig:
     # Post-fill adverse selection / toxicity detector
     markout_horizon: int = 5
     tox_decay: float = 0.08
-    tox_spread_max: float = 0.15
+    tox_spread_max: float = 0.20
     tox_size_shrink: float = 0.75
     tox_streak_threshold: int = 3
     tox_streak_bump: float = 0.12
@@ -220,18 +220,33 @@ class GlassBoxAgent(MarketAgent):
             inv_skew = 0.0
         reservation_price = fair_value - inv_skew
 
-        # 5. Post-fill toxicity score -> widen spread & shrink quote size
+        # 5. Post-fill toxicity score -> asymmetrically protect risk-increasing side
+        # while keeping the inventory-unwinding side eager so toxic inventory does not get trapped.
         toxicity = self._update_toxicity(fills, obs_price, sigma_dollar)
         tox_spread = cfg.tox_spread_max * toxicity if cfg.use_toxicity else 0.0
-        total_half_spread = vol_half_spread + tox_spread
+        if inventory > 0.5:
+            bid_half = vol_half_spread + tox_spread
+            ask_half = vol_half_spread + 0.25 * tox_spread
+        elif inventory < -0.5:
+            bid_half = vol_half_spread + 0.25 * tox_spread
+            ask_half = vol_half_spread + tox_spread
+        else:
+            bid_half = vol_half_spread + tox_spread
+            ask_half = vol_half_spread + tox_spread
 
-        bid = round_to_tick(reservation_price - total_half_spread, cfg.tick_size)
-        ask = round_to_tick(reservation_price + total_half_spread, cfg.tick_size)
+        bid = round_to_tick(reservation_price - bid_half, cfg.tick_size)
+        ask = round_to_tick(reservation_price + ask_half, cfg.tick_size)
         if bid >= ask:
             ask = round_to_tick(bid + cfg.tick_size, cfg.tick_size)
 
         size_factor = max(0.0, 1.0 - cfg.tox_size_shrink * toxicity)
-        quote_size = round(max(cfg.min_size, cfg.base_size * size_factor), 4)
+        shrunk_size = round(max(cfg.min_size, cfg.base_size * size_factor), 4)
+        if inventory > 0.5:
+            bid_size, ask_size = shrunk_size, cfg.base_size
+        elif inventory < -0.5:
+            bid_size, ask_size = cfg.base_size, shrunk_size
+        else:
+            bid_size, ask_size = shrunk_size, shrunk_size
 
         self.last_components = QuoteComponents(
             raw_mid=obs_price,
@@ -244,8 +259,8 @@ class GlassBoxAgent(MarketAgent):
             toxicity_spread=tox_spread,
             bid_price=bid,
             ask_price=ask,
-            bid_size=quote_size,
-            ask_size=quote_size,
+            bid_size=bid_size,
+            ask_size=ask_size,
         )
 
         reason = (
@@ -255,7 +270,7 @@ class GlassBoxAgent(MarketAgent):
         return QuoteAction(
             bid_price=bid,
             ask_price=ask,
-            bid_size=quote_size,
-            ask_size=quote_size,
+            bid_size=bid_size,
+            ask_size=ask_size,
             reason=reason,
         )

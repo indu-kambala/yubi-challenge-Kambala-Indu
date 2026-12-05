@@ -65,3 +65,27 @@ class BaselineFixedSpreadAgent(MarketAgent):
             ask_size=cfg.order_size,
             reason=f"fixed_spread mid={ref:.2f} half={cfg.half_spread:.2f}",
         )
+
+
+class NeverQuoteAgent(MarketAgent):
+    """Zero-risk reference agent that never posts quotes (always PnL = 0)."""
+
+    name = "NeverQuote"
+
+    def reset(self) -> None:
+        return None
+
+    def on_snapshot(
+        self,
+        snapshot: MarketSnapshot,
+        fills: list[FillEvent],
+        inventory: float,
+        pnl: float,
+    ) -> QuoteAction:
+        return QuoteAction(
+            bid_price=None,
+            ask_price=None,
+            bid_size=0.0,
+            ask_size=0.0,
+            reason="never_quote",
+        )

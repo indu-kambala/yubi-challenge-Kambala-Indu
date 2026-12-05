@@ -10,8 +10,31 @@ from dataclasses import dataclass
 from src.adapter import MarketAdapter
 from src.agents.base import MarketAgent
 from src.ledger import AccountingLedger
-from src.simulator import AdversarialMarketSimulator, SimulatorAdapter
+from src.simulator import AdversarialMarketSimulator, SimulatorAdapter, SimulatorStepRecord
 from src.types import FillEvent, MarketSnapshot, QuoteAction
+
+
+@dataclass(frozen=True)
+class PnLDecomposition:
+    """Exact four-way additive decomposition of episode PnL."""
+
+    spread_earned: float
+    adverse_selection_loss: float
+    inventory_gain_loss: float
+    jump_loss: float
+    total_pnl: float
+    fill_count: int
+    total_volume: float
+    pnl_per_fill: float
+
+    @property
+    def sum_of_parts(self) -> float:
+        return (
+            self.spread_earned
+            + self.adverse_selection_loss
+            + self.inventory_gain_loss
+            + self.jump_loss
+        )
 
 
 @dataclass(frozen=True)
@@ -42,6 +65,8 @@ class EpisodeMetrics:
     agent_name: str
     steps: int
     total_fills: int
+    total_volume: float
+    pnl_per_fill: float
     final_cash: float
     final_inventory: float
     final_mark_price: float
@@ -53,6 +78,7 @@ class EpisodeMetrics:
     latency_p50_us: float
     latency_p99_us: float
     throughput_ticks_per_sec: float
+    pnl_decomp: PnLDecomposition | None = None
 
 
 @dataclass(frozen=True)
@@ -93,6 +119,60 @@ def compute_episode_sharpe(pnl_series: list[float]) -> float:
     if sd <= 1e-12:
         return 0.0
     return statistics.mean(diffs) / sd
+
+
+def decompose_episode_pnl(
+    traces: list[StepTrace],
+    records: list[SimulatorStepRecord],
+    final_pnl: float,
+) -> PnLDecomposition:
+    """Decompose episode PnL into four exact additive components.
+
+    Components:
+        - spread_earned: positive fill edge vs true value at fill time (>= 0)
+        - adverse_selection_loss: negative fill edge on non-JUMP ticks (<= 0)
+        - jump_loss: inventory shock during JUMP + negative fill edge on JUMP ticks
+        - inventory_gain_loss: inventory MTM during non-jump diffusion + terminal mark basis
+    """
+    spread_earned = 0.0
+    adverse_selection_loss = 0.0
+    inventory_gain_loss = 0.0
+    jump_loss = 0.0
+    fill_count = 0
+    total_volume = 0.0
+
+    for i, (tr, rec) in enumerate(zip(traces, records)):
+        prev_inv = traces[i - 1].inventory if i > 0 else 0.0
+        inventory_gain_loss += prev_inv * rec.non_jump_delta
+        jump_loss += prev_inv * rec.jump_delta
+
+        for fill in tr.fills:
+            fill_count += 1
+            total_volume += fill.size
+            sign = 1.0 if fill.side == "BUY" else -1.0
+            edge = sign * (rec.true_value - fill.price) * fill.size
+            if edge >= 0.0:
+                spread_earned += edge
+            elif rec.regime == "JUMP":
+                jump_loss += edge
+            else:
+                adverse_selection_loss += edge
+
+    if traces and records:
+        q_final = traces[-1].inventory
+        inventory_gain_loss += q_final * (traces[-1].mark_price - records[-1].true_value)
+
+    pnl_per_fill = final_pnl / fill_count if fill_count > 0 else 0.0
+    return PnLDecomposition(
+        spread_earned=spread_earned,
+        adverse_selection_loss=adverse_selection_loss,
+        inventory_gain_loss=inventory_gain_loss,
+        jump_loss=jump_loss,
+        total_pnl=final_pnl,
+        fill_count=fill_count,
+        total_volume=total_volume,
+        pnl_per_fill=pnl_per_fill,
+    )
 
 
 def run_episode(
@@ -195,16 +275,27 @@ def run_episode(
     total_elapsed_s = max(1e-9, (time.perf_counter_ns() - t_start) / 1e9)
     sorted_lat_us = sorted(ns / 1000.0 for ns in latencies_ns)
     final_trace = traces[-1] if traces else None
+    final_pnl_val = final_trace.pnl if final_trace else 0.0
+    total_vol = ledger.total_bought_qty + ledger.total_sold_qty
+    pnl_per_fill = final_pnl_val / ledger.fill_count if ledger.fill_count > 0 else 0.0
+
+    decomp = (
+        decompose_episode_pnl(traces, simulator_for_audit.step_records, final_pnl_val)
+        if simulator_for_audit is not None
+        else None
+    )
 
     metrics = EpisodeMetrics(
         seed=seed,
         agent_name=agent.name,
         steps=len(traces),
         total_fills=ledger.fill_count,
+        total_volume=total_vol,
+        pnl_per_fill=pnl_per_fill,
         final_cash=ledger.cash,
         final_inventory=ledger.inventory,
         final_mark_price=final_trace.mark_price if final_trace else last_mark,
-        final_pnl=final_trace.pnl if final_trace else 0.0,
+        final_pnl=final_pnl_val,
         max_abs_inventory=max_abs_inv,
         max_drawdown=ledger.max_drawdown,
         episode_sharpe=compute_episode_sharpe(pnl_series),
@@ -212,6 +303,7 @@ def run_episode(
         latency_p50_us=_percentile(sorted_lat_us, 50.0),
         latency_p99_us=_percentile(sorted_lat_us, 99.0),
         throughput_ticks_per_sec=len(traces) / total_elapsed_s,
+        pnl_decomp=decomp,
     )
     return EpisodeResult(metrics=metrics, traces=traces)
 
