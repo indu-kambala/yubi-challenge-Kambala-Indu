@@ -1,6 +1,6 @@
 # GlassBox Market Maker (`yubi-challenge-kambala-indu`)
 
-**Problem 3: Adversarial Market-Making Agent** — An automated market-making agent that quotes adaptively against adverse selection, toxic order flow, momentum/spoof bursts, and price jumps, enforces hard risk invariants, and explains every quoting decision directly from its live arithmetic.
+**Problem 3: Adversarial Market-Making Agent** — An automated market-making agent that quotes adaptively against adverse selection, toxic order flow, momentum/spoof bursts, and price jumps, enforces hard risk invariants, explains every decision from its live arithmetic, and provides an interactive side-by-side replay & attack dashboard.
 
 ## Architecture & Execution Flow
 
@@ -19,46 +19,50 @@ GlassBoxAgent (src/agents/glassbox.py)
   └─► QuoteExplanation (src/explain.py): exact logged terms reproducing final bid/ask
         │
         ▼
-AccountingLedger (src/ledger.py) & Engine (src/engine.py): fill deduplication & double-entry reconciliation
+AccountingLedger (src/ledger.py) & Engine (src/engine.py) ──► Dashboard (src/dashboard/server.py)
 ```
 
 ## Repository Layout
 
 - `src/types.py`, `src/adapter.py` — Public data contracts and exchange adapter interface.
-- `src/simulator.py` — Seeded adversarial market simulator (GBM + jumps + normal/informed/momentum/spoof flow).
+- `src/simulator.py` — Seeded adversarial market simulator with decoupled `_price_rng` and `_flow_rng` streams.
 - `src/ledger.py`, `src/engine.py` — Double-entry cash/inventory/equity ledger, exact 4-way PnL decomposition, and episode runner.
 - `src/agents/baseline.py` — `BaselineFixedSpreadAgent` and `NeverQuoteAgent`.
 - `src/agents/glassbox.py` — `GlassBoxAgent` combining clipped EWMA fair value, volatility spread, Avellaneda-Stoikov skew, and asymmetric post-fill markout toxicity.
 - `src/risk.py` — Hard inventory caps, reduce-only kill switch, public-volatility throttle/halt, and bad-data shield.
 - `src/explain.py` — Per-quote `QuoteExplanation` and arithmetic reconstruction check.
-- `src/cli.py`, `src/eval.py`, `src/investigate.py` — End-to-end sample runner, 100-seed ablation benchmark, and PnL decomposition diagnostics.
-- `tests/` — 27 unit, invariant, and edge-case tests (`test_simulator.py`, `test_agents.py`, `test_invariants.py`, `test_edge_cases.py`).
+- `src/dashboard/` — Local Replay & Attack Lab (`server.py`, `index.html`) showing side-by-side GlassBox vs. Baseline price, quotes, fills, inventory, PnL, click-to-inspect explanations, and live attack injection.
+- `src/cli.py`, `src/eval.py`, `src/investigate.py` — End-to-end sample runner, 100-seed ablation benchmark, and PnL diagnostics.
+- `tests/` — 30 unit, invariant, edge-case, and dashboard tests.
 
 ## Run Commands
 
-### Option 1: One-command `make run` (tests + 30-seed sample comparison, < 30s)
+### 1. One-command `make run` (30 tests + 30-seed sample comparison, finishes on its own < 3 min)
 ```bash
 make run
 ```
 Other Make targets:
-- `make test` — Run all 27 unit, invariant, and edge-case tests (`pytest -v`).
+- `make test` — Run all 30 unit, invariant, edge-case, and dashboard tests (`pytest -v`).
 - `make eval` — Run the full 100-seed out-of-sample evaluation & ablation suite (`12000–12099`).
+- `make dashboard` — Start the interactive Replay & Attack Dashboard at `http://127.0.0.1:8080`.
 
-### Option 2: Docker (Python 3.11.11, strictly pinned in `requirements.txt`)
+### 2. Docker (Python 3.11.11, strictly pinned in `requirements.txt`)
 ```bash
 docker build -t glassbox-mm .
 docker run --rm glassbox-mm
 docker run --rm glassbox-mm python -m pytest -v
 ```
 
-### Option 3: Direct Python (Windows / Linux without `make`)
+### 3. Direct Python (Windows / Linux without `make`)
 ```powershell
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 .venv\Scripts\python -m pytest -v
 .venv\Scripts\python -m src.cli
+.venv\Scripts\python -m src.dashboard.server
 ```
 
-## Notes on Market Behavior
-- All benchmarks use deterministic seeds with zero lookahead: agents see only public top-of-book/trade snapshots and their own fills.
-- In the **Harsh** setting (`volatility=0.0015/tick`, larger than normal-trader dispersion `$0.12`, plus `22%` informed flow), GlassBox's public extreme-volatility halt stops opening new passive risk once smoothed public volatility reaches `0.0011` (averaging `3.8` fills/episode, `-0.01 +/- 1.08` PnL vs. Baseline `-121.99 +/- 211.02`).
+## Notes on Market Behavior & Latency
+- Agents see only public top-of-book/trade snapshots and their own fills.
+- In **Harsh** (`volatility=0.0015/tick`, larger than normal-trader dispersion `$0.12`, plus `22%` informed flow), GlassBox's public extreme-volatility halt stops opening new passive risk once smoothed public volatility reaches `0.0011` (`3.8` fills/episode, `-0.25 +/- 0.73` PnL vs. Baseline `-77.55 +/- 219.72`).
+- Decision latency is `~29 us` p50 (up from `~7–8 us` in Phase 3 due to eager per-tick `QuoteExplanation` f-string formatting at `7.53 us`, `RiskManager` validation/enforcement, and frozen dataclass allocations).

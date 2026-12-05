@@ -1,20 +1,16 @@
 # AI Assistance Audit Log
 
 ## Tools Used
-- Antigravity coding assistant (architecture scaffolding, simulator, agent math, test authoring, and diagnostic analysis)
+- Antigravity coding assistant (architecture scaffolding, simulator, agent math, risk/explainability modules, dashboard, and tests)
 
-## Real Bug Documented: Symmetric Toxicity Choking & Fair-Value Lag
+## Real Bugs Documented & Fixed
 
-### 1. What Went Wrong
-During Phase 3, the initial `GlassBoxAgent` applied toxicity defense **symmetrically** to both sides of the book:
-- When a toxic fill occurred (e.g., the agent bought at \$100.00 and the market moved down to \$99.85, leaving `inventory = +1.0`), `toxicity` spiked.
-- The agent then shrank **both** `bid_size` and `ask_size` down toward `0.25` and widened **both** `bid_half` and `ask_half` by the full `tox_spread`.
-- Simultaneously, `fv_alpha = 0.60` damped every normal price change by 40%, adding artificial quote lag.
+### Bug 1: Symmetric Toxicity Choking & Fair-Value Lag (Phase 3)
+- **What went wrong:** The initial `GlassBoxAgent` applied toxicity widening and `0.25` size shrinking **symmetrically** to both sides after toxic fills, while `fv_alpha = 0.60` damped every normal price move by 40%.
+- **How it was found:** Exact 4-way PnL decomposition on dev seeds `1000–1099` showed inventory holding loss (`-13.74` in Harsh, `-6.30` in Normal) was the largest drag because choking the unwinding side trapped losing positions.
+- **Fix:** Asymmetric unwind protection (widen/shrink only the risk-increasing side while keeping the unwinding side full-size) and low-lag clipped EWMA (`fv_alpha = 0.95`, `fv_clip_sigma = 2.5`), verified by `test_glassbox_asymmetric_unwind_preserves_exit_size`.
 
-### 2. How It Was Found
-Running the exact 4-way PnL decomposition on dev seeds `1000–1099` showed that even after reducing fill-time adverse selection from `-77.59` (Baseline) to `-10.72` (GlassBox), the largest drag in the `harsh` setting was **inventory holding loss (`-13.74`)**, and in `normal` markets inventory holding loss (`-6.30`) erased almost half of the earned spread (`+13.40`). Inspecting the post-fill quote logic revealed why: shrinking and widening the **unwinding** side (`ask` when long, `bid` when short) trapped losing inventory for multiple ticks instead of offloading it.
-
-### 3. Diagnosis & Fix
-- **Fix 1 (Asymmetric Unwind Protection):** Toxicity now widens and shrinks **only the inventory-increasing side** (`bid` when `inventory > 0.5`, `ask` when `inventory < -0.5`), while keeping the inventory-reducing side at full `base_size` and `0.25 * tox_spread` widening.
-- **Fix 2 (Low-Lag Clipped Fair Value):** Raised `fv_alpha` to `0.95` with `fv_clip_sigma = 2.5` (and `vol_spread_mult = 1.40`, `gamma = 0.70`) so normal diffusion is tracked without lag while extreme spoof spikes remain clipped.
-- Verified via `test_glassbox_asymmetric_unwind_preserves_exit_size` and multi-seed evaluation on unseen seeds `5000–5099`.
+### Bug 2: Conditional RNG Coupling Desynchronizing Dual-Bot Simulators (Phase 6)
+- **What went wrong:** In `AdversarialMarketSimulator._simulate_orders`, the background market tape print (`if not fills and rng.random() < 0.35`) only consumed RNG draws when `fills` was empty, sharing one `self._rng` with `_advance_fair_value`.
+- **How it was found:** `test_dual_replay_session_sync_and_explanations` failed immediately (`100.01 != 99.95`) because Baseline and GlassBox received different fill counts and therefore drifted onto different latent price paths on the same seed.
+- **Fix:** Split `self._price_rng` (exogenous fair value, jumps, spoofs, public mid noise) from `self._flow_rng` and consumed background tape random draws unconditionally so both bots see bit-for-bit identical prices and order streams.

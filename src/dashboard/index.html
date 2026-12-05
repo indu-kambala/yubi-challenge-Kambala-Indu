@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GlassBox Market Maker — Replay &amp; Attack Dashboard</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #131a2e;
+      --border: #232d4b;
+      --text: #e6ecff;
+      --muted: #8b98be;
+      --green: #22c55e;
+      --red: #f43f5e;
+      --amber: #f59e0b;
+      --blue: #38bdf8;
+      --purple: #a78bfa;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 16px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 16px;
+      margin-bottom: 14px;
+    }
+    .title h1 { margin: 0; font-size: 18px; letter-spacing: 0.2px; }
+    .title span { font-size: 12px; color: var(--muted); }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    label { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 5px; }
+    select, input, button {
+      background: #0d1426;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 12px;
+    }
+    input[type="number"] { width: 82px; }
+    button { cursor: pointer; font-weight: 600; transition: 0.15s; }
+    button:hover { border-color: var(--blue); }
+    .btn-primary { background: #1d4ed8; border-color: #2563eb; }
+    .btn-attack { background: #be123c; border-color: #e11d48; color: #fff; }
+    .btn-attack:hover { background: #e11d48; }
+    .scrubber-bar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 16px;
+      margin-bottom: 14px;
+    }
+    .scrubber-bar input[type="range"] { flex: 1; padding: 0; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+    @media (max-width: 1080px) { .grid-2 { grid-template-columns: 1fr; } }
+    .bot-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+    }
+    .bot-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .bot-header h2 { margin: 0; font-size: 15px; }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .kpi {
+      background: #0d1426;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 7px 9px;
+    }
+    .kpi .k { font-size: 10px; color: var(--muted); text-transform: uppercase; }
+    .kpi .v { font-size: 14px; font-weight: 700; margin-top: 2px; }
+    .chart-wrap { margin-bottom: 8px; position: relative; }
+    .chart-title {
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 3px;
+    }
+    canvas {
+      width: 100%;
+      display: block;
+      background: #090e1b;
+      border: 1px solid #1b2440;
+      border-radius: 6px;
+      cursor: crosshair;
+    }
+    .inspector {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .inspector-grid {
+      display: grid;
+      grid-template-columns: 1.5fr 1fr;
+      gap: 14px;
+      margin-top: 10px;
+    }
+    @media (max-width: 980px) { .inspector-grid { grid-template-columns: 1fr; } }
+    .explain-box {
+      background: #0d1426;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+    }
+    .terms {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(120px, 1fr));
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .term { background: #131a2e; border-radius: 6px; padding: 6px 8px; }
+    .term .tk { font-size: 10px; color: var(--muted); }
+    .term .tv { font-size: 13px; font-weight: 600; margin-top: 2px; }
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: #1e293b;
+      color: var(--blue);
+    }
+    .badge.warn { background: #451a03; color: var(--amber); }
+    .badge.danger { background: #4c0519; color: var(--red); }
+    .pos { color: var(--green); }
+    .neg { color: var(--red); }
+    .reason-line {
+      background: #090e1b;
+      border-left: 3px solid var(--blue);
+      padding: 8px 10px;
+      font-size: 12px;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title">
+      <h1>GlassBox Market Maker — Replay &amp; Attack Lab</h1>
+      <span>Side-by-side comparison · Click any tick on any chart to inspect exact decision math</span>
+    </div>
+    <div class="controls">
+      <label>Regime
+        <select id="regimeSelect">
+          <option value="calm">Calm</option>
+          <option value="normal" selected>Normal</option>
+          <option value="harsh">Harsh</option>
+        </select>
+      </label>
+      <label>Seed <input id="seedInput" type="number" value="12005" /></label>
+      <button id="resetBtn" class="btn-primary">Load / Reset</button>
+      <button id="playBtn">▶ Play</button>
+      <button id="stepBtn">+25 Ticks</button>
+      <label><input id="showTrueVal" type="checkbox" checked /> Show True Value</label>
+      <select id="attackSelect">
+        <option value="JUMP_DOWN">Jump Down (-2σ)</option>
+        <option value="JUMP_UP">Jump Up (+2σ)</option>
+        <option value="MOMENTUM_SELL">Momentum Sell Burst</option>
+        <option value="MOMENTUM_BUY">Momentum Buy Burst</option>
+        <option value="SPOOF_UP">Spoof Skew Up</option>
+        <option value="SPOOF_DOWN">Spoof Skew Down</option>
+      </select>
+      <button id="attackBtn" class="btn-attack">⚡ Attack Both Bots</button>
+    </div>
+  </header>
+
+  <div class="scrubber-bar">
+    <span class="mono" id="cursorLabel">Tick 0 / 0</span>
+    <input id="tickSlider" type="range" min="0" max="0" value="0" />
+    <span class="badge" id="regimeBadge">NORMAL</span>
+  </div>
+
+  <div class="grid-2">
+    <section class="bot-card">
+      <div class="bot-header">
+        <h2>GlassBox (Adaptive + Risk Controls)</h2>
+        <span class="badge" id="gbRiskBadge">NONE</span>
+      </div>
+      <div class="kpis">
+        <div class="kpi"><div class="k">PnL</div><div class="v mono" id="gbPnl">0.00</div></div>
+        <div class="kpi"><div class="k">Inventory</div><div class="v mono" id="gbInv">0.00</div></div>
+        <div class="kpi"><div class="k">Max DD</div><div class="v mono" id="gbDd">0.00</div></div>
+        <div class="kpi"><div class="k">Fills</div><div class="v mono" id="gbFills">0</div></div>
+      </div>
+      <div class="chart-wrap">
+        <div class="chart-title"><span>Price, Quotes &amp; Fills</span><span>Green ▲ Buy · Red ▼ Sell · Amber ⚡ Attack</span></div>
+        <canvas id="gbPriceCanvas" height="190"></canvas>
+      </div>
+      <div class="chart-wrap">
+        <div class="chart-title"><span>Inventory (Cap ±8)</span><span></span></div>
+        <canvas id="gbInvCanvas" height="95"></canvas>
+      </div>
+      <div class="chart-wrap">
+        <div class="chart-title"><span>Cumulative PnL ($)</span><span></span></div>
+        <canvas id="gbPnlCanvas" height="105"></canvas>
+      </div>
+    </section>
+
+    <section class="bot-card">
+      <div class="bot-header">
+        <h2>BaselineFixedSpread (Mid ± 0.06)</h2>
+        <span class="badge">NO RISK CONTROLS</span>
+      </div>
+      <div class="kpis">
+        <div class="kpi"><div class="k">PnL</div><div class="v mono" id="basePnl">0.00</div></div>
+        <div class="kpi"><div class="k">Inventory</div><div class="v mono" id="baseInv">0.00</div></div>
+        <div class="kpi"><div class="k">Max DD</div><div class="v mono" id="baseDd">0.00</div></div>
+        <div class="kpi"><div class="k">Fills</div><div class="v mono" id="baseFills">0</div></div>
+      </div>
+      <div class="chart-wrap">
+        <div class="chart-title"><span>Price, Quotes &amp; Fills</span><span>Same Seed &amp; Same Attacks</span></div>
+        <canvas id="basePriceCanvas" height="190"></canvas>
+      </div>
+      <div class="chart-wrap">
+        <div class="chart-title"><span>Inventory (Uncapped)</span><span></span></div>
+        <canvas id="baseInvCanvas" height="95"></canvas>
+      </div>
+      <div class="chart-wrap">
+        <div class="chart-title"><span>Cumulative PnL ($)</span><span></span></div>
+        <canvas id="basePnlCanvas" height="105"></canvas>
+      </div>
+    </section>
+  </div>
+
+  <section class="inspector">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <strong style="font-size:14px;">Moment Inspector (Click Any Chart Point)</strong>
+      <span class="mono" style="font-size:12px; color:var(--muted);" id="inspectMeta">seq=0</span>
+    </div>
+    <div class="inspector-grid">
+      <div class="explain-box">
+        <div style="font-size:12px; font-weight:700; margin-bottom:8px; color:var(--blue);">GlassBox Live Math Breakdown</div>
+        <div class="terms" id="gbTerms"></div>
+        <div class="reason-line mono" id="gbFormulaLine"></div>
+        <div class="reason-line mono" style="margin-top:6px; border-left-color:var(--purple);" id="gbReasonLine"></div>
+      </div>
+      <div class="explain-box">
+        <div style="font-size:12px; font-weight:700; margin-bottom:8px; color:var(--amber);">Baseline &amp; Fills at Selected Tick</div>
+        <div class="terms" id="baseTerms"></div>
+        <div class="reason-line mono" style="border-left-color:var(--amber);" id="fillsLine"></div>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    let state = null;
+    let selectedIdx = 0;
+    let playing = false;
+    let playTimer = null;
+
+    const canvases = [
+      "gbPriceCanvas", "gbInvCanvas", "gbPnlCanvas",
+      "basePriceCanvas", "baseInvCanvas", "basePnlCanvas"
+    ];
+
+    async function api(path, method = "GET", body = null) {
+      const opts = { method, headers: { "Content-Type": "application/json" } };
+      if (body) opts.body = JSON.stringify(body);
+      const res = await fetch(path, opts);
+      return await res.json();
+    }
+
+    function fmt(v, d = 2) {
+      return (v === null || v === undefined || Number.isNaN(v)) ? "NONE" : Number(v).toFixed(d);
+    }
+
+    function setPnlEl(el, val) {
+      el.textContent = (val >= 0 ? "+" : "") + val.toFixed(2);
+      el.className = "v mono " + (val >= 0 ? "pos" : "neg");
+    }
+
+    function updateState(newState, jumpToEnd = false) {
+      state = newState;
+      const n = state.glassbox.frames.length;
+      const slider = document.getElementById("tickSlider");
+      slider.max = Math.max(0, n - 1);
+      if (jumpToEnd || selectedIdx >= n) selectedIdx = Math.max(0, n - 1);
+      slider.value = selectedIdx;
+      renderAll();
+    }
+
+    function setupCanvas(id) {
+      const c = document.getElementById(id);
+      const dpr = window.devicePixelRatio || 1;
+      const w = c.clientWidth || 500;
+      const h = parseInt(c.getAttribute("height"), 10);
+      c.width = w * dpr;
+      c.height = h * dpr;
+      const ctx = c.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return { ctx, w, h };
+    }
+
+    function drawPriceChart(canvasId, frames, attacks, idx) {
+      const { ctx, w, h } = setupCanvas(canvasId);
+      ctx.clearRect(0, 0, w, h);
+      if (!frames.length) return;
+
+      const showTrue = document.getElementById("showTrueVal").checked;
+      let minP = Infinity, maxP = -Infinity;
+      for (const f of frames) {
+        for (const v of [f.mid_price, f.bid, f.ask, showTrue ? f.true_value : null]) {
+          if (v !== null && v !== undefined) { minP = Math.min(minP, v); maxP = Math.max(maxP, v); }
+        }
+      }
+      if (!Number.isFinite(minP)) return;
+      const pad = Math.max(0.05, (maxP - minP) * 0.12);
+      minP -= pad; maxP += pad;
+
+      const xOf = (i) => frames.length <= 1 ? w / 2 : (i / (frames.length - 1)) * (w - 20) + 10;
+      const yOf = (p) => h - 14 - ((p - minP) / (maxP - minP)) * (h - 28);
+
+      // Attack vertical lines
+      for (const a of attacks) {
+        if (a.seq < frames.length) {
+          const ax = xOf(a.seq);
+          ctx.strokeStyle = "rgba(245, 158, 11, 0.55)";
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath(); ctx.moveTo(ax, 0); ctx.lineTo(ax, h); ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+
+      // Helper line plotter (handles null gaps)
+      function plotLine(getter, color, dash = [], lw = 1.4) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = lw;
+        ctx.setLineDash(dash);
+        ctx.beginPath();
+        let active = false;
+        for (let i = 0; i < frames.length; i++) {
+          const val = getter(frames[i]);
+          if (val === null || val === undefined) { active = false; continue; }
+          const x = xOf(i), y = yOf(val);
+          if (!active) { ctx.moveTo(x, y); active = true; } else { ctx.lineTo(x, y); }
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      plotLine(f => f.bid, "rgba(34, 197, 94, 0.65)", [], 1.1);
+      plotLine(f => f.ask, "rgba(244, 63, 94, 0.65)", [], 1.1);
+      if (showTrue) plotLine(f => f.true_value, "rgba(167, 139, 250, 0.85)", [4, 3], 1.3);
+      plotLine(f => f.mid_price, "#38bdf8", [], 1.7);
+
+      // Fills markers
+      for (let i = 0; i < frames.length; i++) {
+        for (const fl of frames[i].fills) {
+          const fx = xOf(i), fy = yOf(fl.price);
+          ctx.fillStyle = fl.side === "BUY" ? "#22c55e" : "#f43f5e";
+          ctx.beginPath();
+          if (fl.side === "BUY") {
+            ctx.moveTo(fx, fy - 5); ctx.lineTo(fx - 4, fy + 3); ctx.lineTo(fx + 4, fy + 3);
+          } else {
+            ctx.moveTo(fx, fy + 5); ctx.lineTo(fx - 4, fy - 3); ctx.lineTo(fx + 4, fy - 3);
+          }
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      // Crosshair
+      const cx = xOf(idx);
+      ctx.strokeStyle = "rgba(255,255,255,0.45)";
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, h); ctx.stroke();
+
+      ctx.fillStyle = "#8b98be";
+      ctx.font = "10px monospace";
+      ctx.fillText(maxP.toFixed(2), 4, 11);
+      ctx.fillText(minP.toFixed(2), 4, h - 4);
+    }
+
+    function drawSeriesChart(canvasId, frames, getter, color, idx, refZero = true, limitVal = null) {
+      const { ctx, w, h } = setupCanvas(canvasId);
+      ctx.clearRect(0, 0, w, h);
+      if (!frames.length) return;
+      let minV = refZero ? 0 : Infinity, maxV = refZero ? 0 : -Infinity;
+      for (const f of frames) {
+        const v = getter(f);
+        minV = Math.min(minV, v); maxV = Math.max(maxV, v);
+      }
+      if (limitVal !== null) { minV = Math.min(minV, -limitVal); maxV = Math.max(maxV, limitVal); }
+      const pad = Math.max(0.5, (maxV - minV) * 0.12);
+      minV -= pad; maxV += pad;
+
+      const xOf = (i) => frames.length <= 1 ? w / 2 : (i / (frames.length - 1)) * (w - 20) + 10;
+      const yOf = (v) => h - 10 - ((v - minV) / (maxV - minV)) * (h - 20);
+
+      if (refZero) {
+        const zy = yOf(0);
+        ctx.strokeStyle = "rgba(139, 152, 190, 0.35)";
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.moveTo(0, zy); ctx.lineTo(w, zy); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      if (limitVal !== null) {
+        for (const lv of [limitVal, -limitVal]) {
+          const ly = yOf(lv);
+          ctx.strokeStyle = "rgba(244, 63, 94, 0.45)";
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath(); ctx.moveTo(0, ly); ctx.lineTo(w, ly); ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (let i = 0; i < frames.length; i++) {
+        const x = xOf(i), y = yOf(getter(frames[i]));
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      const cx = xOf(idx);
+      ctx.strokeStyle = "rgba(255,255,255,0.45)";
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, h); ctx.stroke();
+
+      ctx.fillStyle = "#8b98be";
+      ctx.font = "10px monospace";
+      ctx.fillText(maxV.toFixed(1), 4, 11);
+      ctx.fillText(minV.toFixed(1), 4, h - 3);
+    }
+
+    function renderAll() {
+      if (!state || !state.glassbox.frames.length) return;
+      const gbFrames = state.glassbox.frames;
+      const baseFrames = state.baseline.frames;
+      const idx = Math.max(0, Math.min(selectedIdx, gbFrames.length - 1));
+      const gf = gbFrames[idx];
+      const bf = baseFrames[idx];
+
+      document.getElementById("cursorLabel").textContent = `Tick ${idx + 1} / ${gbFrames.length} (seq=${gf.seq})`;
+      document.getElementById("tickSlider").value = idx;
+      const rb = document.getElementById("regimeBadge");
+      rb.textContent = gf.regime;
+      rb.className = "badge" + (gf.regime === "NORMAL" ? "" : " warn");
+
+      // KPIs at selected moment (and overall fills up to end)
+      setPnlEl(document.getElementById("gbPnl"), gf.pnl);
+      document.getElementById("gbInv").textContent = fmt(gf.inventory, 2);
+      document.getElementById("gbDd").textContent = fmt(gf.max_drawdown, 2);
+      document.getElementById("gbFills").textContent = state.glassbox.summary.fills;
+      const gbRisk = document.getElementById("gbRiskBadge");
+      const ro = gf.explanation.risk_override || "NONE";
+      gbRisk.textContent = ro;
+      gbRisk.className = "badge" + (ro.includes("KILL") ? " danger" : (ro !== "NONE" ? " warn" : ""));
+
+      setPnlEl(document.getElementById("basePnl"), bf.pnl);
+      document.getElementById("baseInv").textContent = fmt(bf.inventory, 2);
+      document.getElementById("baseDd").textContent = fmt(bf.max_drawdown, 2);
+      document.getElementById("baseFills").textContent = state.baseline.summary.fills;
+
+      drawPriceChart("gbPriceCanvas", gbFrames, state.attacks, idx);
+      drawSeriesChart("gbInvCanvas", gbFrames, f => f.inventory, "#a78bfa", idx, true, state.config.max_inventory);
+      drawSeriesChart("gbPnlCanvas", gbFrames, f => f.pnl, "#22c55e", idx, true, null);
+
+      drawPriceChart("basePriceCanvas", baseFrames, state.attacks, idx);
+      drawSeriesChart("baseInvCanvas", baseFrames, f => f.inventory, "#f59e0b", idx, true, null);
+      drawSeriesChart("basePnlCanvas", baseFrames, f => f.pnl, "#38bdf8", idx, true, null);
+
+      // Inspector details
+      const e = gf.explanation;
+      document.getElementById("inspectMeta").textContent =
+        `seq=${gf.seq} | t=${gf.timestamp}s | public_mid=${fmt(gf.mid_price, 2)} | true_value=${fmt(gf.true_value, 2)} | regime=${gf.regime}`;
+
+      const termData = [
+        ["Fair Value (Ŝ)", fmt(e.fair_value, 4)],
+        ["Dollar Vol (σ$)", fmt(e.volatility, 4)],
+        ["Vol Half-Spread", fmt(e.vol_half_spread, 4)],
+        ["Inventory (q)", fmt(e.inventory, 2)],
+        ["Inventory Adj", (e.inventory_adjustment >= 0 ? "+" : "") + fmt(e.inventory_adjustment, 4)],
+        ["Toxicity Score", fmt(e.toxicity_score, 3)],
+        ["Bid / Ask Tox Adj", `+${fmt(e.bid_toxicity_adj, 3)} / +${fmt(e.ask_toxicity_adj, 3)}`],
+        ["Final Bid × Size", `${fmt(e.final_bid, 2)} × ${fmt(e.final_bid_size, 2)}`],
+        ["Final Ask × Size", `${fmt(e.final_ask, 2)} × ${fmt(e.final_ask_size, 2)}`]
+      ];
+      document.getElementById("gbTerms").innerHTML = termData.map(
+        ([k, v]) => `<div class="term"><div class="tk">${k}</div><div class="tv mono">${v}</div></div>`
+      ).join("");
+
+      if (e.fair_value !== null && e.fair_value !== undefined) {
+        const res = e.fair_value + e.inventory_adjustment;
+        document.getElementById("gbFormulaLine").textContent =
+          `Reservation = ${e.fair_value.toFixed(4)} + (${e.inventory_adjustment.toFixed(4)}) = ${res.toFixed(4)} | ` +
+          `Raw Bid = ${(res - e.vol_half_spread - e.bid_toxicity_adj).toFixed(4)} | ` +
+          `Raw Ask = ${(res + e.vol_half_spread + e.ask_toxicity_adj).toFixed(4)} | Override: ${e.risk_override}`;
+      } else {
+        document.getElementById("gbFormulaLine").textContent =
+          `Quotes pulled by Risk Override: ${e.risk_override}`;
+      }
+      document.getElementById("gbReasonLine").textContent = `Reason: ${e.reason}`;
+
+      const baseTerms = [
+        ["Base Bid × Size", `${fmt(bf.bid, 2)} × ${fmt(bf.bid_size, 2)}`],
+        ["Base Ask × Size", `${fmt(bf.ask, 2)} × ${fmt(bf.ask_size, 2)}`],
+        ["Base Inventory", fmt(bf.inventory, 2)],
+        ["Base PnL", (bf.pnl >= 0 ? "+" : "") + fmt(bf.pnl, 2)],
+        ["GB Inventory", fmt(gf.inventory, 2)],
+        ["GB PnL", (gf.pnl >= 0 ? "+" : "") + fmt(gf.pnl, 2)]
+      ];
+      document.getElementById("baseTerms").innerHTML = baseTerms.map(
+        ([k, v]) => `<div class="term"><div class="tk">${k}</div><div class="tv mono">${v}</div></div>`
+      ).join("");
+
+      const gbFills = gf.fills.map(f => `GB ${f.side} ${f.size}@${f.price.toFixed(2)}`).join(", ") || "none";
+      const bFills = bf.fills.map(f => `Base ${f.side} ${f.size}@${f.price.toFixed(2)}`).join(", ") || "none";
+      document.getElementById("fillsLine").textContent = `Fills this tick -> ${gbFills} | ${bFills}`;
+    }
+
+    // Bind click-to-inspect on every canvas
+    for (const id of canvases) {
+      document.getElementById(id).addEventListener("click", (ev) => {
+        if (!state || !state.glassbox.frames.length) return;
+        const rect = ev.target.getBoundingClientRect();
+        const rel = Math.max(0, Math.min(1, (ev.clientX - rect.left - 10) / Math.max(1, rect.width - 20)));
+        selectedIdx = Math.round(rel * (state.glassbox.frames.length - 1));
+        playing = false;
+        document.getElementById("playBtn").textContent = "▶ Play";
+        renderAll();
+      });
+    }
+
+    document.getElementById("tickSlider").addEventListener("input", (e) => {
+      selectedIdx = parseInt(e.target.value, 10);
+      playing = false;
+      document.getElementById("playBtn").textContent = "▶ Play";
+      renderAll();
+    });
+
+    document.getElementById("showTrueVal").addEventListener("change", renderAll);
+
+    document.getElementById("resetBtn").addEventListener("click", async () => {
+      playing = false;
+      document.getElementById("playBtn").textContent = "▶ Play";
+      const seed = parseInt(document.getElementById("seedInput").value, 10) || 12005;
+      const regime = document.getElementById("regimeSelect").value;
+      const res = await api("/api/session", "POST", { seed, regime, initial_steps: 200 });
+      selectedIdx = 0;
+      updateState(res, false);
+    });
+
+    document.getElementById("stepBtn").addEventListener("click", async () => {
+      const res = await api("/api/step", "POST", { count: 25 });
+      updateState(res, true);
+    });
+
+    document.getElementById("attackBtn").addEventListener("click", async () => {
+      const kind = document.getElementById("attackSelect").value;
+      const res = await api("/api/attack", "POST", { kind, advance_steps: 25 });
+      updateState(res, true);
+    });
+
+    document.getElementById("playBtn").addEventListener("click", () => {
+      playing = !playing;
+      document.getElementById("playBtn").textContent = playing ? "⏸ Pause" : "▶ Play";
+      if (playing && !playTimer) {
+        playTimer = setInterval(async () => {
+          if (!playing || !state) return;
+          if (selectedIdx < state.glassbox.frames.length - 1) {
+            selectedIdx++;
+            renderAll();
+          } else if (state.config.current_steps < state.config.n_steps) {
+            const res = await api("/api/step", "POST", { count: 10 });
+            updateState(res, true);
+          } else {
+            playing = false;
+            document.getElementById("playBtn").textContent = "▶ Play";
+          }
+        }, 80);
+      }
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (!state) return;
+      if (e.key === "ArrowRight") {
+        selectedIdx = Math.min(state.glassbox.frames.length - 1, selectedIdx + 1);
+        renderAll();
+      } else if (e.key === "ArrowLeft") {
+        selectedIdx = Math.max(0, selectedIdx - 1);
+        renderAll();
+      }
+    });
+
+    window.addEventListener("resize", renderAll);
+
+    // Initial load
+    api("/api/state").then(s => updateState(s, true));
+  </script>
+</body>
+</html>

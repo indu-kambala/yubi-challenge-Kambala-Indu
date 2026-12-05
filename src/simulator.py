@@ -72,7 +72,8 @@ class AdversarialMarketSimulator:
     def __init__(self, config: SimConfig | None = None, seed: int = 42) -> None:
         self.config = config or SimConfig()
         self._seed = seed
-        self._rng = random.Random(seed)
+        self._price_rng = random.Random(seed)
+        self._flow_rng = random.Random(seed ^ 0x9E3779B9)
         self._seq = 0
         self._next_fill_id = 1
         self._true_value = self.config.initial_price
@@ -90,7 +91,8 @@ class AdversarialMarketSimulator:
         """Reset simulator state and return the initial public snapshot."""
         if seed is not None:
             self._seed = seed
-        self._rng = random.Random(self._seed)
+        self._price_rng = random.Random(self._seed)
+        self._flow_rng = random.Random(self._seed ^ 0x9E3779B9)
         self._seq = 0
         self._next_fill_id = 1
         self._true_value = self.config.initial_price
@@ -194,18 +196,18 @@ class AdversarialMarketSimulator:
         prev_val = self._true_value
 
         # Diffusion step
-        z = self._rng.gauss(0.0, 1.0)
+        z = self._price_rng.gauss(0.0, 1.0)
         diff_ret = (cfg.drift - 0.5 * cfg.volatility ** 2) * cfg.dt + cfg.volatility * math.sqrt(cfg.dt) * z
 
         # Occasional price jump
         jump_ret = 0.0
-        if self._rng.random() < cfg.jump_prob:
-            jump_ret = self._rng.gauss(0.0, cfg.jump_std)
+        if self._price_rng.random() < cfg.jump_prob:
+            jump_ret = self._price_rng.gauss(0.0, cfg.jump_std)
             regime = "JUMP"
 
         # Momentum burst activation or continuation
-        if self._burst_remaining == 0 and self._rng.random() < cfg.burst_prob:
-            self._burst_dir = 1 if self._rng.random() < 0.5 else -1
+        if self._burst_remaining == 0 and self._price_rng.random() < cfg.burst_prob:
+            self._burst_dir = 1 if self._price_rng.random() < 0.5 else -1
             self._burst_remaining = cfg.burst_length
 
         if self._burst_remaining > 0:
@@ -215,8 +217,8 @@ class AdversarialMarketSimulator:
                 regime = "MOMENTUM_BURST"
 
         # Spoof-like book imbalance activation or continuation
-        if self._spoof_remaining == 0 and self._rng.random() < cfg.spoof_prob:
-            self._spoof_dir = 1 if self._rng.random() < 0.5 else -1
+        if self._spoof_remaining == 0 and self._price_rng.random() < cfg.spoof_prob:
+            self._spoof_dir = 1 if self._price_rng.random() < 0.5 else -1
             self._spoof_remaining = cfg.spoof_length
 
         if self._spoof_remaining > 0 and regime == "NORMAL":
@@ -238,7 +240,7 @@ class AdversarialMarketSimulator:
         prod = 1.0
         while prod > limit:
             k += 1
-            prod *= self._rng.random()
+            prod *= self._flow_rng.random()
         return k - 1
 
     def _is_valid_quote(self, quote: QuoteAction) -> bool:
@@ -313,9 +315,11 @@ class AdversarialMarketSimulator:
                     self._last_trade_size = fill_sz
                     self._last_trade_side = "SELL"
 
-        # Background market tape print if no agent fill occurred so tape reflects market activity
-        if not fills and self._rng.random() < 0.35:
-            bg_side: Side = "BUY" if self._rng.random() < 0.5 else "SELL"
+        # Background market tape print (always consume RNG draws to keep flow stream invariant across agents)
+        bg_roll = self._flow_rng.random()
+        bg_side_roll = self._flow_rng.random()
+        if not fills and bg_roll < 0.35:
+            bg_side: Side = "BUY" if bg_side_roll < 0.5 else "SELL"
             bg_offset = cfg.base_half_spread * (1.0 if bg_side == "BUY" else -1.0)
             self._last_trade_price = round_to_tick(self._true_value + bg_offset, cfg.tick_size)
             self._last_trade_size = cfg.default_order_size
@@ -324,9 +328,9 @@ class AdversarialMarketSimulator:
         return fills, counts
 
     def _choose_trader_type(self) -> TraderType:
-        if self._burst_remaining > 0 and self._rng.random() < 0.8:
+        if self._burst_remaining > 0 and self._flow_rng.random() < 0.8:
             return "MOMENTUM"
-        if self._rng.random() < self.config.informed_share:
+        if self._flow_rng.random() < self.config.informed_share:
             return "INFORMED"
         return "NORMAL"
 
@@ -363,15 +367,15 @@ class AdversarialMarketSimulator:
             return side, willingness
 
         # NORMAL noise trader: random direction with mild valuation noise
-        side = "BUY" if self._rng.random() < 0.5 else "SELL"
-        noise = self._rng.gauss(0.0, 2.0 * cfg.base_half_spread)
+        side = "BUY" if self._flow_rng.random() < 0.5 else "SELL"
+        noise = self._flow_rng.gauss(0.0, 2.0 * cfg.base_half_spread)
         willingness = self._true_value + noise
         return side, willingness
 
     def _build_snapshot(self, regime: RegimeType) -> MarketSnapshot:
         cfg = self.config
         # Public top-of-book includes tiny observation noise plus any spoof-like skew
-        pub_noise = self._rng.gauss(0.0, cfg.tick_size * 1.5)
+        pub_noise = self._price_rng.gauss(0.0, cfg.tick_size * 1.5)
         spoof_shift = self._spoof_dir * cfg.spoof_skew if self._spoof_remaining > 0 else 0.0
         center = self._true_value + pub_noise + spoof_shift
 
