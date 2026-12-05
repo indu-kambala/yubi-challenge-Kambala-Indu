@@ -1,6 +1,18 @@
 .PHONY: run test eval dashboard docker-build docker-run
 
-PYTHON ?= python
+ifeq ($(OS),Windows_NT)
+    ifneq ("$(wildcard .venv/Scripts/python.exe)","")
+        PYTHON ?= .venv\Scripts\python.exe
+    else
+        PYTHON ?= python
+    endif
+else
+    ifneq ("$(wildcard .venv/bin/python)","")
+        PYTHON ?= .venv/bin/python
+    else
+        PYTHON ?= python
+    endif
+endif
 
 test:
 	$(PYTHON) -m pytest -v
