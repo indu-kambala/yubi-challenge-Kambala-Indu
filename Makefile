@@ -1,30 +1,46 @@
-.PHONY: run test eval dashboard docker-build docker-run
+.PHONY: run test eval setup dashboard docker-build docker-run
 
 ifeq ($(OS),Windows_NT)
-    ifneq ("$(wildcard .venv/Scripts/python.exe)","")
-        PYTHON ?= .venv\Scripts\python.exe
-    else
-        PYTHON ?= python
-    endif
+    VENV_DIR := .venv
+    VENV_PY := .venv\Scripts\python.exe
+    HAS_VENV := $(wildcard .venv/Scripts/python.exe)
+    NULL_DEV := NUL
 else
-    ifneq ("$(wildcard .venv/bin/python)","")
-        PYTHON ?= .venv/bin/python
+    VENV_DIR := .venv
+    VENV_PY := .venv/bin/python
+    HAS_VENV := $(wildcard .venv/bin/python)
+    NULL_DEV := /dev/null
+endif
+
+ifneq ("$(HAS_VENV)","")
+    PYTHON ?= $(VENV_PY)
+    NEED_SETUP :=
+else
+    PYTHON ?= python
+    HAS_PYTEST := $(shell $(PYTHON) -c "import pytest" 2>$(NULL_DEV) && echo ok)
+    ifeq ("$(HAS_PYTEST)","ok")
+        NEED_SETUP :=
     else
-        PYTHON ?= python
+        NEED_SETUP := setup
+        PYTHON := $(VENV_PY)
     endif
 endif
 
-test:
+setup:
+	python -m venv $(VENV_DIR)
+	$(VENV_PY) -m pip install --quiet -r requirements.txt
+
+test: $(NEED_SETUP)
 	$(PYTHON) -m pytest -v
 
-run:
+run: $(NEED_SETUP)
 	$(PYTHON) -m pytest -q
 	$(PYTHON) -m src.cli
 
-eval:
+eval: $(NEED_SETUP)
 	$(PYTHON) -m src.eval
 
-dashboard:
+dashboard: $(NEED_SETUP)
 	$(PYTHON) -m src.dashboard.server
 
 docker-build:

@@ -223,14 +223,15 @@ class GlassBoxAgent(MarketAgent):
     ) -> QuoteAction:
         cfg = self.config
 
-        # Phase 4A: Kill switch check
-        if self.risk.update_kill_switch(inventory=inventory, pnl=pnl):
-            return self._pull_all(snapshot, inventory, self.risk.kill_reason)
-
-        # Phase 4B: Bad/stale/crossed/out-of-order market data check
+        # Phase 4A: Bad/stale/crossed/out-of-order market data check (always pull on invalid data)
         validation = self.risk.validate_snapshot(snapshot)
         if not validation.is_valid or validation.reference_price is None:
             return self._pull_all(snapshot, inventory, validation.reason)
+
+        # Phase 4B: Kill switch check (if flat, pull all; if holding inventory, compute reduce-only exit)
+        kill_active = self.risk.update_kill_switch(inventory=inventory, pnl=pnl)
+        if kill_active and abs(inventory) <= 1e-9:
+            return self._pull_all(snapshot, inventory, self.risk.kill_reason)
 
         obs_price = validation.reference_price
 
@@ -280,7 +281,9 @@ class GlassBoxAgent(MarketAgent):
 
         size_factor = max(0.0, 1.0 - cfg.tox_size_shrink * toxicity)
         shrunk_size = round(max(cfg.min_size, cfg.base_size * size_factor), 4)
-        if inventory > 0.5:
+        if kill_active:
+            raw_bid_sz, raw_ask_sz = cfg.base_size, cfg.base_size
+        elif inventory > 0.5:
             raw_bid_sz, raw_ask_sz = shrunk_size, cfg.base_size
         elif inventory < -0.5:
             raw_bid_sz, raw_ask_sz = cfg.base_size, shrunk_size

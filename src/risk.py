@@ -141,9 +141,22 @@ class RiskManager:
         override = "NONE"
 
         if self.kill_switch_active:
+            base_reason = self.kill_reason or "KILL_SWITCH"
+            if inventory > 1e-9 and quote.ask_price is not None and math.isfinite(quote.ask_price):
+                unwind_sz = round(min(max(0.0, quote.ask_size), inventory), 6)
+                if unwind_sz > 1e-9:
+                    ask = round_to_tick(quote.ask_price, cfg.tick_size)
+                    override = f"{base_reason}_REDUCE_ONLY"
+                    return QuoteAction(None, ask, 0.0, unwind_sz, override), override
+            elif inventory < -1e-9 and quote.bid_price is not None and math.isfinite(quote.bid_price):
+                unwind_sz = round(min(max(0.0, quote.bid_size), abs(inventory)), 6)
+                if unwind_sz > 1e-9:
+                    bid = round_to_tick(quote.bid_price, cfg.tick_size)
+                    override = f"{base_reason}_REDUCE_ONLY"
+                    return QuoteAction(bid, None, unwind_sz, 0.0, override), override
             return (
-                QuoteAction(None, None, 0.0, 0.0, self.kill_reason or "KILL_SWITCH"),
-                self.kill_reason or "KILL_SWITCH",
+                QuoteAction(None, None, 0.0, 0.0, base_reason),
+                base_reason,
             )
 
         bid = quote.bid_price

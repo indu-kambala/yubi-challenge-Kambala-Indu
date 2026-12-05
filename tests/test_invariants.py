@@ -83,11 +83,46 @@ def test_kill_switch_latches_on_max_loss_and_max_drawdown() -> None:
     assert q_later.bid_price is None and q_later.ask_price is None
 
     # Drawdown kill switch test: peak +20, drop to +4 -> drawdown = 16 >= 15
+    # With inventory=+1.0, kill switch allows ONLY a reduce-only ask <= 1.0 (never flips or increases)
     agent_dd = GlassBoxAgent(risk_config=RiskConfig(max_loss=100.0, max_drawdown=15.0))
     agent_dd.on_snapshot(_snap(1, 100.0), [], inventory=0.0, pnl=20.0)
     q_dd = agent_dd.on_snapshot(_snap(2, 100.0), [], inventory=1.0, pnl=4.0)
-    assert q_dd.bid_price is None and q_dd.ask_price is None
+    assert q_dd.bid_price is None and q_dd.bid_size == 0.0
+    assert q_dd.ask_price is not None and 0.0 < q_dd.ask_size <= 1.0
     assert agent_dd.risk.kill_reason == "KILL_SWITCH_MAX_DRAWDOWN"
+
+    # With tiny short inventory -0.30, kill switch allows ONLY reduce-only bid <= 0.30 (cannot flip positive)
+    q_short_dd = agent_dd.on_snapshot(_snap(3, 100.0), [], inventory=-0.30, pnl=10.0)
+    assert q_short_dd.ask_price is None and q_short_dd.ask_size == 0.0
+    assert q_short_dd.bid_price is not None and 0.0 < q_short_dd.bid_size <= 0.30
+
+    # Once flat again, kill switch stays latched and pulls both sides
+    q_flat_dd = agent_dd.on_snapshot(_snap(4, 100.0), [], inventory=0.0, pnl=15.0)
+    assert q_flat_dd.bid_price is None and q_flat_dd.ask_price is None
+
+
+def test_kill_switch_reduce_only_never_increases_or_flips_position() -> None:
+    # Tight loss limit + high informed stress so kill switch trips mid-episode while holding inventory
+    agent = GlassBoxAgent(
+        risk_config=RiskConfig(max_inventory=8.0, max_loss=0.4, max_drawdown=0.4, use_extreme_vol_halt=False)
+    )
+    cfg = SimConfig(n_steps=600, volatility=0.0025, informed_share=0.5, arrival_rate=4.0)
+    res = run_simulator_episode(agent, seed=4242, sim_config=cfg)
+    assert agent.risk.kill_switch_active is True
+
+    # Find first tick after kill switch latched and verify |inv| never grows or flips sign
+    tripped_idx = next(
+        i for i, tr in enumerate(res.traces)
+        if tr.explanation is not None and "KILL_SWITCH" in tr.explanation.risk_override
+    )
+    inv_at_trip = res.traces[tripped_idx].inventory
+    for tr in res.traces[tripped_idx + 1:]:
+        if abs(inv_at_trip) <= 1e-9:
+            assert abs(tr.inventory) <= 1e-9
+        elif inv_at_trip > 0:
+            assert -1e-9 <= tr.inventory <= inv_at_trip + 1e-9
+        else:
+            assert inv_at_trip - 1e-9 <= tr.inventory <= 1e-9
 
 
 def test_extreme_vol_halts_flat_and_safely_unwinds_existing_inventory() -> None:
